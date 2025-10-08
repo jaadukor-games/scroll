@@ -1,0 +1,7 @@
+{
+  "name": "Scroll - Real-Time Social Media",
+  "description": "A next-generation, fully real-time social media platform that combines features from the best social networks. Every action is instant, powered by a simulated real-time backend and enhanced with Google Gemini for content creation.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}

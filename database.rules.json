@@ -1,0 +1,129 @@
+{
+  "rules": {
+    // Default deny: No reads or writes are allowed unless explicitly granted.
+    ".read": false,
+    ".write": false,
+    "users": {
+      ".read": "auth != null",
+      "$uid": {
+        // A user can only write to their own profile's direct properties.
+        // They cannot change immutable fields like joinDate, or isVerified (unless they are an admin).
+        ".write": "auth.uid === $uid",
+        ".validate": "newData.child('joinDate').val() === data.child('joinDate').val() && (newData.child('isVerified').val() === data.child('isVerified').val() || root.child('users').child(auth.uid).child('isAdmin').val() === true) && newData.child('lowercaseName').val() === newData.child('name').val().toLowerCase()",
+        
+        // Special rules for social interactions that require writing to another user's profile data.
+        // These override the general ".write": "auth.uid === $uid" rule for these specific paths.
+        "friends": {
+          "$friendId": {
+            ".write": "auth != null && (auth.uid === $uid || auth.uid === $friendId)"
+          }
+        },
+        "friendRequests": {
+          "$requesterId": {
+            ".write": "auth != null && (auth.uid === $uid || auth.uid === $requesterId)"
+          }
+        }
+      },
+      ".indexOn": "lowercaseName"
+    },
+    "posts": {
+      ".indexOn": ["authorId", "timestamp"],
+      "$postId": {
+        // READ: A user can read a post if it's public, it's their own post,
+        // or they are friends with the author of a 'friends-only' post.
+        ".read": "auth != null && (data.child('privacy').val() === 'public' || data.child('authorId').val() === auth.uid || root.child('users').child(auth.uid).child('friends').child(data.child('authorId').val()).exists())",
+        // WRITE (Post object): Only the author can create, update, or delete the main post content.
+        ".write": "auth != null && ((!data.exists() && newData.child('authorId').val() === auth.uid) || (data.exists() && data.child('authorId').val() === auth.uid))",
+        ".validate": "newData.hasChildren(['authorId', 'content', 'timestamp', 'privacy'])",
+
+        // WRITE (Likes): Any authenticated user can like or unlike a post as themselves.
+        "likes": {
+          "$likeUid": {
+            ".write": "auth != null && auth.uid === $likeUid",
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        // WRITE (Comments): Any authenticated user can create comments.
+        "comments": {
+          "$commentId": {
+            ".write": "auth != null",
+            ".validate": "newData.hasChildren(['authorId', 'content', 'timestamp']) && newData.child('authorId').val() === auth.uid",
+            "likes": {
+              "$likeUid": {
+                ".write": "auth != null && auth.uid === $likeUid",
+                ".validate": "newData.isBoolean()"
+              }
+            },
+            "replies": {
+               "$replyId": {
+                  ".write": "auth != null",
+                  ".validate": "newData.hasChildren(['authorId', 'content', 'timestamp']) && newData.child('authorId').val() === auth.uid"
+               }
+            }
+          }
+        }
+      }
+    },
+    "notifications": {
+      "$uid": {
+        // READ: User can only read their own notifications.
+        ".read": "auth.uid === $uid",
+        // WRITE: User can write to their own notifications (to mark as read).
+        // Others can also write, but validation will restrict them to creating new notifications only.
+        ".write": "auth != null",
+        "$notificationId": {
+          ".validate":
+            // 1. CREATION: A notification can be created if the sender (`fromUserId`) is the authenticated user,
+            // OR if it's a system notification and the sender is an admin.
+            "(!data.exists() && (newData.child('fromUserId').val() === auth.uid || (newData.child('source').val() === 'system' && root.child('users').child(auth.uid).child('isAdmin').val() === true))) || " +
+            // 2. UPDATE: Only the recipient (`$uid`) can update their own notification, and only to change `read` from false to true.
+            "(data.exists() && auth.uid === $uid && newData.child('read').val() === true && data.child('read').val() === false && " +
+              // Ensure other fields are immutable on update.
+              "newData.child('fromUserId').val() === data.child('fromUserId').val() && newData.child('type').val() === data.child('type').val() && newData.child('link').val() === data.child('link').val())"
+        }
+      }
+    },
+    "messages": {
+      "$conversationId": {
+        ".read": "auth != null && $conversationId.contains(auth.uid)",
+        ".write": "auth != null && $conversationId.contains(auth.uid)",
+        ".indexOn": "timestamp"
+      }
+    },
+    "user-conversations": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "conversations": {
+      "$conversationId": {
+        ".read": "auth != null && data.child('participants').child(auth.uid).exists()",
+        ".write": "auth != null && $conversationId.contains(auth.uid)"
+      }
+    },
+    "ads": {
+      ".read": "auth != null",
+      ".indexOn": ["requesterId", "status"],
+      "$adId": {
+        ".write": "auth != null",
+        // VALIDATE: An ad can be written if:
+        // 1. It's a new ad and the requester is the authenticated user.
+        // 2. The writer is an admin (for status updates).
+        // 3. It's an impression update (increment by 1), and other core fields are unchanged.
+        ".validate": "(!data.exists() && newData.child('requesterId').val() === auth.uid) || root.child('users').child(auth.uid).child('isAdmin').val() === true || (newData.child('analytics/impressions').val() === ((data.child('analytics/impressions').exists() ? data.child('analytics/impressions').val() : 0) + 1) && newData.child('content').val() === data.child('content').val() && newData.child('status').val() === data.child('status').val() && newData.child('requesterId').val() === data.child('requesterId').val())"
+      }
+    },
+    "devices": {
+      // READ: Anyone can read, which is necessary for the "Recent Logins" feature to work before authentication.
+      ".read": true,
+      "$deviceId": {
+        "$userId": {
+          // WRITE: A user can only add their own account to a device's login list.
+          ".write": "auth != null && auth.uid === $userId",
+          ".validate": "newData.hasChildren(['userId', 'name', 'profilePicture', 'email']) && newData.child('userId').val() === $userId"
+        }
+      }
+    }
+  }
+}
